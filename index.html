@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bibliothek</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#7B2D35">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Bibliothek">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#F3ECE0,#1b1512);--panel:light-dark(#FFFDF8,#272019);--ink:light-dark(#2B211C,#F2E9DD);--soft:light-dark(#7A6A5E,#B8A795);--line:light-dark(#E2D4BF,#43372D);--danger:light-dark(#B03A32,#F08C82)}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Georgia,"Times New Roman",serif}
+header{background:#7B2D35;color:#FBF3E6;border-bottom:4px solid #C9A227;padding:14px 16px}
+header h1{margin:0;font-size:clamp(30px,6vw,42px);line-height:1.05;max-width:1240px;margin-inline:auto}
+main{display:grid;place-items:center;padding:48px 16px}
+form{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:28px 22px;width:min(420px,100%);display:grid;gap:14px;text-align:center}
+form svg{width:54px;height:54px;margin:0 auto;color:#7B2D35}
+h2{margin:0;font-size:26px;line-height:1.1}
+p{margin:0;color:var(--soft);font-size:15px}
+input{height:52px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:inherit;font:600 20px/1 Georgia,serif;text-align:center;letter-spacing:2px;text-transform:uppercase;width:100%}
+button{height:50px;border-radius:12px;border:0;background:#7B2D35;color:#FBF3E6;font:700 17px Georgia,serif;cursor:pointer}
+button:disabled{opacity:.6}
+.err{color:var(--danger);font-weight:600}
+:focus-visible{outline:3px solid #C9A227;outline-offset:2px}
+</style>
+</head>
+<body>
+<header><h1><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="width:.9em;height:.9em;vertical-align:-.08em;margin-right:.25em"><path d="M4 3h4v18H4zM9 5h4v16H9zM14.2 4.6l3.8-1 4.4 16.4-3.8 1z"/></svg>Bibliothek</h1></header>
+<main>
+  <form id="f" hidden>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1.4" fill="currentColor"/></svg>
+    <h2>Private Bibliothek</h2>
+    <p>Bitte den Zugangscode eingeben. Auf diesem Gerät ist das nur einmal nötig.</p>
+    <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" aria-label="Zugangscode">
+    <p class="err" id="err" hidden>Der Zugangscode stimmt nicht.</p>
+    <button id="go">Öffnen</button>
+  </form>
+  <p id="wait">Wird geöffnet …</p>
+</main>
+<script>
+{
+const SALT = Uint8Array.from(atob("uM/ZcucJOkglhwWqMaCLoA=="), c => c.charCodeAt(0)), ITER = 600000, KEY = "bib.key";
+const $ = id => document.getElementById(id);
+const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+
+async function derive(code) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(code.toUpperCase().replace(/[^A-Z0-9]/g, "")), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({name: "PBKDF2", salt: SALT, iterations: ITER, hash: "SHA-256"}, base, {name: "AES-GCM", length: 256}, true, ["decrypt"]);
+}
+async function openApp(key) {
+  const enc = new Uint8Array(await (await fetch("app.enc", {cache: "no-cache"})).arrayBuffer());
+  return new TextDecoder().decode(await crypto.subtle.decrypt({name: "AES-GCM", iv: enc.slice(0, 12)}, key, enc.slice(12)));
+}
+function show(html) { document.open(); document.write(html); document.close(); }
+function ask() { $("wait").hidden = true; $("f").hidden = false; $("code").focus(); }
+
+$("f").onsubmit = async e => {
+  e.preventDefault();
+  $("go").disabled = true; $("go").textContent = "Prüfe …"; $("err").hidden = true;
+  try {
+    const key = await derive($("code").value);
+    const html = await openApp(key);
+    try { localStorage.setItem(KEY, b64(await crypto.subtle.exportKey("raw", key))); } catch {}
+    show(html);
+  } catch {
+    $("err").hidden = false; $("go").disabled = false; $("go").textContent = "Öffnen"; $("code").select();
+  }
+};
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+(async () => {
+  let saved = null; try { saved = localStorage.getItem(KEY); } catch {}
+  if (!saved || !crypto.subtle) return ask();
+  try {
+    const key = await crypto.subtle.importKey("raw", Uint8Array.from(atob(saved), c => c.charCodeAt(0)), "AES-GCM", true, ["decrypt"]);
+    show(await openApp(key));
+  } catch { try { localStorage.removeItem(KEY); } catch {} ask(); }
+})();
+}
+</script>
+</body>
+</html>
